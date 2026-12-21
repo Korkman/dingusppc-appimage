@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.korkman.dingusppc_appimage</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>DingusPPC</name>
+  <summary>Emulator of PowerPC Macs</summary>
+  <description>
+    <p>DingusPPC is an experimental emulator of PowerPC Macs, such as the Power Macintosh 6100,
+    7500 and G3 Beige, with a built-in debugger. It is operated from the command line.</p>
+  </description>
+  <launchable type="desktop-id">io.github.korkman.dingusppc_appimage.desktop</launchable>
+  <url type="homepage">https://github.com/dingusdev/dingusppc</url>
+  <url type="vcs-browser">https://github.com/Korkman/dingusppc-appimage</url>
+  <url type="bugtracker">https://github.com/Korkman/dingusppc-appimage/issues</url>
+  <categories>
+    <category>System</category>
+    <category>Emulator</category>
+  </categories>
+</component>

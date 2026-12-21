@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=DingusPPC
+GenericName=Power Macintosh Emulator
+Comment=Emulator of PowerPC Macs
+Exec=dingusppc
+Icon=dingusppc
+Terminal=true
+Categories=System;Emulator;
+Keywords=mac;macintosh;powerpc;ppc;emulator;dingus;

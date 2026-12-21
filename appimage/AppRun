@@ -1,0 +1,32 @@
+#!/bin/sh
+# AppImage entry point for DingusPPC.
+#
+# Answers --build-info, then starts the emulator in the current directory, so paths on the command
+# line mean what they mean for any other program.
+
+HERE=${APPDIR:-$(dirname "$(readlink -f "$0")")}
+case "${1:-}" in
+    --build-info|--version)
+        cat "$HERE/usr/share/dingusppc/build-info.txt"
+        exit 0
+        ;;
+    --help)
+        cat <<'HELP'
+AppImage options:
+  --build-info, --version
+    show the versions, commits and build inputs this AppImage was made from
+  --appimage-help
+    options of the AppImage runtime (extract, portable home, ...)
+
+HELP
+        ;;
+esac
+
+# Without arguments the emulator boots bootrom.bin from the current directory. If there is none,
+# look in the AppImage's directory: file managers and menu entries may start it anywhere. APPIMAGE
+# is set by the AppImage runtime.
+if [ $# -eq 0 ] && [ ! -e bootrom.bin ] && [ -n "${APPIMAGE:-}" ]; then
+    cd "$(dirname "$APPIMAGE")" || echo "DingusPPC AppImage: cannot change to the AppImage's directory" >&2
+fi
+
+exec "$HERE/usr/bin/dingusppc" "$@"

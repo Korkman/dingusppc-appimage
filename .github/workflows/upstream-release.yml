@@ -1,0 +1,131 @@
+# Builds and releases an AppImage whenever DingusPPC upstream publishes a new release.
+# Checks hourly. The release here gets the same tag as the upstream release it was built from.
+name: Upstream release
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Upstream release tag to build (empty for the newest release)
+        required: false
+        default: ""
+      replace:
+        description: Replace the release here if it already exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One run at a time, so a scheduled check cannot start a second build of the same release.
+concurrency:
+  group: upstream-release
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: dingusdev/dingusppc
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      build: ${{ steps.check.outputs.build }}
+      latest: ${{ steps.check.outputs.latest }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REPLACE: ${{ inputs.replace }}
+        run: |
+          # The newest release that is not a draft. Prereleases count: upstream marks every
+          # release as one, so it has no "latest" release.
+          newest=$(gh release list -R "$UPSTREAM" --exclude-drafts --json tagName,publishedAt --jq 'max_by(.publishedAt).tagName')
+          [ -n "$newest" ] || { echo "No release found in $UPSTREAM" >&2; exit 1; }
+          if [ -n "$INPUT_TAG" ]; then
+            tag=$INPUT_TAG
+            gh release view "$tag" -R "$UPSTREAM" --json tagName >/dev/null
+          else
+            tag=$newest
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # Rebuilding an older release must not make it the latest one here, which the download
+          # link and AppImage updates point to.
+          if [ "$tag" = "$newest" ]; then echo "latest=true"; else echo "latest=false"; fi >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1 && [ "$REPLACE" != "true" ]; then
+            echo "Upstream $tag is already released here."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Upstream $tag needs an AppImage."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write         # create the release
+      id-token: write         # sign the attestation (Sigstore, keyless)
+      attestations: write     # store the attestation
+      artifact-metadata: write
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+      LATEST: ${{ needs.check.outputs.latest }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Git mirrors and ccache. A new entry is saved after each build; the newest one is restored.
+      - uses: actions/cache@v6
+        with:
+          path: cache
+          key: build-cache-${{ github.run_id }}
+          restore-keys: build-cache-
+
+      # Pins every input of the build environment to its current value, so the release can be
+      # rebuilt identically. build-inputs.env is attached to the release.
+      - name: Resolve build inputs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          scripts/resolve-inputs.sh > build-inputs.env
+          cat build-inputs.env
+
+      - name: Build AppImage
+        run: |
+          # Lets AppImageUpdate and similar tools update to the latest release here.
+          export DPPC_UPDATE_INFORMATION="gh-releases-zsync|${GITHUB_REPOSITORY%%/*}|${GITHUB_REPOSITORY#*/}|latest|DingusPPC-x86_64.AppImage.zsync"
+          ./build.sh -i build-inputs.env -r "$TAG"
+
+      # Signed SLSA build provenance: states that this workflow, at this commit, built the
+      # AppImage. Verify with: gh attestation verify DingusPPC-x86_64.AppImage -R <this repo>
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: out/DingusPPC-x86_64.AppImage
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete "$TAG" --cleanup-tag --yes 2>/dev/null || true
+          commit=$(git -C "cache/git/github.com_dingusdev_dingusppc.git" rev-parse "$TAG^{commit}")
+          cat > notes.md <<NOTES
+          AppImage of DingusPPC [$TAG](https://github.com/$UPSTREAM/releases/tag/$TAG) (upstream commit \`${commit:0:10}\`).
+          See the upstream release for what changed, and [README.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md) for how to use the AppImage.
+
+          SHA-256: \`$(cut -d' ' -f1 out/DingusPPC-x86_64.AppImage.sha256)\`
+
+          The AppImage has a signed [build provenance attestation](https://github.com/$GITHUB_REPOSITORY/attestations), which shows it was built by this repository's release workflow. To verify it, use the [GitHub CLI](https://cli.github.com/):
+          \`\`\`
+          gh attestation verify DingusPPC-x86_64.AppImage -R $GITHUB_REPOSITORY
+          \`\`\`
+
+          The build is reproducible: see [Reproducing a release](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/BUILD.md#reproducing-a-release).
+          NOTES
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "DingusPPC $TAG" --latest="$LATEST" --notes-file notes.md \
+            out/DingusPPC-x86_64.AppImage out/DingusPPC-x86_64.AppImage.sha256 \
+            out/DingusPPC-x86_64.AppImage.zsync build-inputs.env

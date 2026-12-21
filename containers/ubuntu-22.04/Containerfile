@@ -1,0 +1,110 @@
+# Build environment for the DingusPPC AppImage, based on Ubuntu 22.04.
+# The resulting AppImage runs on distributions with glibc >= 2.35.
+#
+# Build it through ../../build.sh: it mounts the repository's scripts at /recipe-scripts and its
+# cache/ directory at /cache, where the SDL clone is kept.
+#
+# The ARG defaults take the latest of everything: the ubuntu:22.04 tag, the live Ubuntu archive,
+# the newest SDL 2 release and the "continuous" AppImage tools. Pass concrete values (as
+# ../../scripts/resolve-inputs.sh prints them, through ./build.sh -i) to pin every input, which
+# makes the image, and with it the AppImage, reproducible.
+#
+# Layers go from the least to the most likely to change, so that changing a later one
+# reuses the cached earlier ones (SDL is only rebuilt when its own inputs change).
+ARG BASE_IMAGE=docker.io/library/ubuntu:22.04
+FROM ${BASE_IMAGE}
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+# With UBUNTU_SNAPSHOT (e.g. 20261220T223912Z), packages come from the Ubuntu archive as it was
+# then. The snapshot is served over https, and ca-certificates is not in the base image yet: apt
+# still checks the archive's signatures, so the first install skips only the TLS certificate check.
+ARG UBUNTU_SNAPSHOT=
+RUN set -e; apt_opts=; \
+    if [ -n "$UBUNTU_SNAPSHOT" ]; then \
+        sed -i -E "s#http://(archive|security)\.ubuntu\.com/ubuntu/?#https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/#" /etc/apt/sources.list; \
+        echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/50snapshot; \
+        apt_opts="-o Acquire::https::Verify-Peer=false"; \
+    fi; \
+    apt-get $apt_opts update; \
+    apt-get $apt_opts install -y --no-install-recommends ca-certificates; \
+    rm -rf /var/lib/apt/lists/*
+
+# Toolchain and packaging tools.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl git file xz-utils patchelf desktop-file-utils \
+        build-essential gcc-12 g++-12 cmake ninja-build pkg-config ccache \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV CC=gcc-12 CXX=g++-12
+
+# Headers SDL2 needs to enable its video and input backends (SDL dlopen()s these libraries from the
+# host at runtime). Its audio backends are not needed: DingusPPC plays sound through cubeb.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+        libxi-dev libxss-dev libxkbcommon-dev libdrm-dev libgbm-dev \
+        libgl-dev libegl-dev libgles-dev \
+        libwayland-dev wayland-protocols libdecor-0-dev \
+        libudev-dev libdbus-1-dev libibus-1.0-dev libusb-1.0-0-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# SDL2 from source (22.04 packages the old 2.0.20), installed to /usr/local.
+ARG SDL_REPO=https://github.com/libsdl-org/SDL
+# Empty for the newest release-2.* tag.
+ARG SDL_VERSION=
+RUN /recipe-scripts/git-cache.sh /cache/git "$SDL_REPO" "${SDL_VERSION:+release-$SDL_VERSION}" /tmp/SDL 'release-2.*' \
+    && cmake -S /tmp/SDL -B /tmp/SDL-build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
+        -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=OFF \
+    && cmake --build /tmp/SDL-build \
+    && cmake --install /tmp/SDL-build \
+    && ldconfig && rm -rf /tmp/SDL /tmp/SDL-build
+
+# AppImage tooling: linuxdeploy gathers the libraries, appimagetool packs the AppDir with the
+# runtime. Extracted instead of run as AppImages: there is no FUSE in the container. The runtime
+# is downloaded here, so packaging needs no network. A *_SHA256 that is given is checked.
+ARG LINUXDEPLOY_URL=https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+ARG LINUXDEPLOY_SHA256=
+ARG APPIMAGETOOL_URL=https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+ARG APPIMAGETOOL_SHA256=
+ARG RUNTIME_URL=https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+ARG RUNTIME_SHA256=
+ENV APPIMAGE_RUNTIME=/opt/runtime-x86_64
+RUN set -e; mkdir -p /opt; cd /opt; \
+    fetch() { \
+        curl -fsSL -o "$2" "$1"; if [ -n "$3" ]; then echo "$3  $2" | sha256sum -c -; fi; \
+        echo "${4}_URL=$1" >> /opt/tools.env; echo "${4}_SHA256=$(sha256sum < "$2" | cut -d' ' -f1)" >> /opt/tools.env; \
+    }; \
+    : > /opt/tools.env; \
+    for tool in linuxdeploy appimagetool; do \
+        case $tool in \
+            linuxdeploy) url=$LINUXDEPLOY_URL sum=$LINUXDEPLOY_SHA256 key=LINUXDEPLOY ;; \
+            appimagetool) url=$APPIMAGETOOL_URL sum=$APPIMAGETOOL_SHA256 key=APPIMAGETOOL ;; \
+        esac; \
+        fetch "$url" $tool.AppImage "$sum" $key; \
+        chmod +x $tool.AppImage; ./$tool.AppImage --appimage-extract >/dev/null; rm $tool.AppImage; \
+        mv squashfs-root $tool; chmod -R a+rX $tool; ln -s /opt/$tool/AppRun /usr/local/bin/$tool; \
+    done; \
+    fetch "$RUNTIME_URL" "$APPIMAGE_RUNTIME" "$RUNTIME_SHA256" RUNTIME; chmod 644 "$APPIMAGE_RUNTIME"; \
+    ln -s /opt/appimagetool/usr/bin/zsyncmake /usr/local/bin/zsyncmake
+
+# The audio backends of cubeb, DingusPPC's sound library (dlopen()ed from the host at runtime too).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libasound2-dev libpulse-dev libjack-jackd2-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PKG_CONFIG_PATH=/usr/local/lib/pkgconfig
+RUN mkdir -p /work && chmod 1777 /work
+WORKDIR /work
+
+# What this image was built from, in the KEY=VALUE form of the build arguments, for the AppImage's
+# build information. Tools are recorded with the checksum of what was downloaded, so unpinned
+# builds are described exactly too.
+ARG BASE_IMAGE
+RUN { \
+        echo "BASE_IMAGE=$BASE_IMAGE"; \
+        echo "UBUNTU_SNAPSHOT=$UBUNTU_SNAPSHOT"; \
+        echo "SDL_VERSION=$(pkg-config --modversion sdl2)"; \
+        cat /opt/tools.env; \
+    } > /etc/dingusppc-build-env \
+    && echo "$($CXX --version | head -n 1)" > /etc/dingusppc-compiler
