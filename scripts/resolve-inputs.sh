@@ -9,8 +9,16 @@
 #                       the latest dated (not "continuous") release of each tool, with its SHA-256
 #
 # Needs curl, jq and sha256sum. Set GITHUB_TOKEN to avoid GitHub API rate limits.
-# Usage: scripts/resolve-inputs.sh > build-inputs.env
+# The AppImage tools differ between architectures, so each one needs its own file.
+# Usage: scripts/resolve-inputs.sh [x86_64|aarch64] > build-inputs.env   (default: this machine's)
 set -euo pipefail
+
+ARCH=${1:-$(uname -m)}
+case $ARCH in
+    x86_64|amd64) ARCH=x86_64 ;;
+    aarch64|arm64) ARCH=aarch64 ;;
+    *) echo "Unsupported architecture: $ARCH (use x86_64 or aarch64)" >&2; exit 2 ;;
+esac
 
 github() {
     curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} \
@@ -46,9 +54,9 @@ sdl=$(github libsdl-org/SDL/git/matching-refs/tags/release-2. | jq -r '.[].ref |
 case "$sdl" in release-2.*) ;; *) echo "Unexpected newest SDL 2 release: $sdl" >&2; exit 1 ;; esac
 echo "SDL_VERSION=${sdl#release-}"
 
-for spec in LINUXDEPLOY:linuxdeploy/linuxdeploy:linuxdeploy-x86_64.AppImage \
-            APPIMAGETOOL:AppImage/appimagetool:appimagetool-x86_64.AppImage \
-            RUNTIME:AppImage/type2-runtime:runtime-x86_64; do
+for spec in LINUXDEPLOY:linuxdeploy/linuxdeploy:linuxdeploy-$ARCH.AppImage \
+            APPIMAGETOOL:AppImage/appimagetool:appimagetool-$ARCH.AppImage \
+            RUNTIME:AppImage/type2-runtime:runtime-$ARCH; do
     IFS=: read -r key repo asset <<< "$spec"
     url=$(latest_dated_asset "$repo" "$asset")
     [ -n "$url" ] && [ "$url" != null ] || { echo "No dated release of $repo has $asset" >&2; exit 1; }

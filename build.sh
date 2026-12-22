@@ -1,10 +1,12 @@
 #!/bin/bash
 # Builds the DingusPPC AppImage inside a podman container.
-# Usage: ./build.sh [-d DISTRO] [-r REF] [-R REPO] [-s SRC_DIR] [-i FILE] [-a KEY=VALUE] [-- extra cmake args]
+# Usage: ./build.sh [-p ARCH] [-d DISTRO] [-r REF] [-R REPO] [-s SRC_DIR] [-i FILE] [-a KEY=VALUE] [-- extra cmake args]
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 DISTRO=ubuntu-22.04
+HOST_ARCH=$(uname -m)
+ARCH=$HOST_ARCH
 REF=HEAD
 REPO=https://github.com/dingusdev/dingusppc
 SRC=
@@ -14,6 +16,8 @@ BUILD_ARGS=()
 usage() {
     cat <<USAGE
 Usage: $0 [options] [-- extra cmake args]
+  -p ARCH     architecture to build for, x86_64 or aarch64 (default: this machine's, $HOST_ARCH)
+              another one than this machine's needs QEMU user emulation, and is slow
   -d DISTRO   build environment, a directory under containers/ (default: $DISTRO)
               available: $(ls "$HERE/containers" | tr '\n' ' ')
   -r REF      git branch, tag or commit to build (default: $REF)
@@ -36,8 +40,9 @@ add_build_arg() {
     esac
 }
 
-while getopts "d:r:R:s:i:a:nh" opt; do
+while getopts "p:d:r:R:s:i:a:nh" opt; do
     case $opt in
+        p) ARCH=$OPTARG ;;
         d) DISTRO=$OPTARG ;;
         r) REF=$OPTARG ;;
         R) REPO=$OPTARG ;;
@@ -54,9 +59,15 @@ while getopts "d:r:R:s:i:a:nh" opt; do
 done
 shift $((OPTIND - 1))
 
+case $ARCH in
+    x86_64|amd64) ARCH=x86_64 PLATFORM=linux/amd64 ;;
+    aarch64|arm64) ARCH=aarch64 PLATFORM=linux/arm64 ;;
+    *) echo "Unsupported architecture: $ARCH (use -p x86_64 or -p aarch64)" >&2; exit 2 ;;
+esac
+
 CTX="$HERE/containers/$DISTRO"
 [ -f "$CTX/Containerfile" ] || { echo "No such build environment: $DISTRO" >&2; exit 1; }
-IMAGE="localhost/dingusppc-appimage-builder:$DISTRO"
+IMAGE="localhost/dingusppc-appimage-builder:$DISTRO-$ARCH"
 
 CACHE="$HERE/cache"
 mkdir -p "$HERE/out" "$CACHE"
@@ -64,7 +75,7 @@ mkdir -p "$HERE/out" "$CACHE"
 echo ">> Building container image $IMAGE"
 # The volumes are only seen by RUN steps and do not affect layer caching.
 if [ ${#BUILD_ARGS[@]} -gt 0 ]; then printf '   %s\n' "${BUILD_ARGS[@]}" | grep -v -- --build-arg; fi
-podman build $REBUILD "${BUILD_ARGS[@]}" -t "$IMAGE" -f "$CTX/Containerfile" \
+podman build --platform "$PLATFORM" $REBUILD "${BUILD_ARGS[@]}" -t "$IMAGE" -f "$CTX/Containerfile" \
     -v "$HERE/scripts:/recipe-scripts:ro,z" -v "$CACHE:/cache:z" "$CTX"
 
 MOUNTS=(-v "$HERE:/work/recipe:ro,z" -v "$HERE/out:/work/out:z" -v "$CACHE:/work/cache:z")
@@ -76,5 +87,5 @@ fi
 
 echo ">> Running build in container"
 # --userns=keep-id makes files in out/ belong to the calling user.
-podman run --rm --userns=keep-id "${MOUNTS[@]}" "${ENVS[@]}" \
+podman run --rm --platform "$PLATFORM" --userns=keep-id "${MOUNTS[@]}" "${ENVS[@]}" \
     "$IMAGE" /work/recipe/scripts/build-appimage.sh

@@ -1,4 +1,4 @@
-# Builds and releases an AppImage whenever DingusPPC upstream publishes a new release.
+# Builds and releases AppImages for x86_64 and aarch64 whenever DingusPPC upstream publishes a new release.
 # Checks hourly. The release here gets the same tag as the upstream release it was built from.
 name: Upstream release
 
@@ -63,18 +63,27 @@ jobs:
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
 
+  # One AppImage per architecture, each on a runner of that architecture.
   build:
     needs: check
     if: needs.check.outputs.build == 'true'
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    name: build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     permissions:
-      contents: write         # create the release
+      contents: read
       id-token: write         # sign the attestation (Sigstore, keyless)
       attestations: write     # store the attestation
       artifact-metadata: write
     env:
       TAG: ${{ needs.check.outputs.tag }}
-      LATEST: ${{ needs.check.outputs.latest }}
+      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v7
 
@@ -82,50 +91,81 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: cache
-          key: build-cache-${{ github.run_id }}
-          restore-keys: build-cache-
+          key: build-cache-${{ matrix.arch }}-${{ github.run_id }}
+          restore-keys: build-cache-${{ matrix.arch }}-
 
       # Pins every input of the build environment to its current value, so the release can be
-      # rebuilt identically. build-inputs.env is attached to the release.
+      # rebuilt identically. The file is attached to the release.
       - name: Resolve build inputs
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          scripts/resolve-inputs.sh > build-inputs.env
-          cat build-inputs.env
+          mkdir -p out
+          scripts/resolve-inputs.sh "$ARCH" > "out/build-inputs-$ARCH.env"
+          cat "out/build-inputs-$ARCH.env"
 
       - name: Build AppImage
         run: |
           # Lets AppImageUpdate and similar tools update to the latest release here.
-          export DPPC_UPDATE_INFORMATION="gh-releases-zsync|${GITHUB_REPOSITORY%%/*}|${GITHUB_REPOSITORY#*/}|latest|DingusPPC-x86_64.AppImage.zsync"
-          ./build.sh -i build-inputs.env -r "$TAG"
+          export DPPC_UPDATE_INFORMATION="gh-releases-zsync|${GITHUB_REPOSITORY%%/*}|${GITHUB_REPOSITORY#*/}|latest|DingusPPC-$ARCH.AppImage.zsync"
+          ./build.sh -p "$ARCH" -i "out/build-inputs-$ARCH.env" -r "$TAG"
 
       # Signed SLSA build provenance: states that this workflow, at this commit, built the
-      # AppImage. Verify with: gh attestation verify DingusPPC-x86_64.AppImage -R <this repo>
+      # AppImage. Verify with: gh attestation verify DingusPPC-<arch>.AppImage -R <this repo>
       - name: Attest build provenance
         uses: actions/attest@v4
         with:
-          subject-path: out/DingusPPC-x86_64.AppImage
+          subject-path: out/DingusPPC-${{ matrix.arch }}.AppImage
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.arch }}
+          path: |
+            out/DingusPPC-${{ matrix.arch }}.AppImage
+            out/DingusPPC-${{ matrix.arch }}.AppImage.sha256
+            out/DingusPPC-${{ matrix.arch }}.AppImage.zsync
+            out/build-inputs-${{ matrix.arch }}.env
+          if-no-files-found: error
+          retention-days: 7
+
+  # Only when every architecture was built, so a release is always complete.
+  release:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write         # create the release
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+      LATEST: ${{ needs.check.outputs.latest }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: out
+          merge-multiple: true
 
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release delete "$TAG" --cleanup-tag --yes 2>/dev/null || true
-          commit=$(git -C "cache/git/github.com_dingusdev_dingusppc.git" rev-parse "$TAG^{commit}")
+          (cd out && sha256sum -c ./*.sha256)
+          commit=$(gh api "repos/$UPSTREAM/commits/$TAG" --jq .sha)
           cat > notes.md <<NOTES
-          AppImage of DingusPPC [$TAG](https://github.com/$UPSTREAM/releases/tag/$TAG) (upstream commit \`${commit:0:10}\`).
+          AppImages of DingusPPC [$TAG](https://github.com/$UPSTREAM/releases/tag/$TAG) (upstream commit \`${commit:0:10}\`).
           See the upstream release for what changed, and [README.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md) for how to use the AppImage.
 
-          SHA-256: \`$(cut -d' ' -f1 out/DingusPPC-x86_64.AppImage.sha256)\`
+          | File | For | SHA-256 |
+          |---|---|---|
+          | \`DingusPPC-x86_64.AppImage\` | Intel and AMD PCs | \`$(cut -d' ' -f1 out/DingusPPC-x86_64.AppImage.sha256)\` |
+          | \`DingusPPC-aarch64.AppImage\` | 64-bit ARM computers | \`$(cut -d' ' -f1 out/DingusPPC-aarch64.AppImage.sha256)\` |
 
-          The AppImage has a signed [build provenance attestation](https://github.com/$GITHUB_REPOSITORY/attestations), which shows it was built by this repository's release workflow. To verify it, use the [GitHub CLI](https://cli.github.com/):
+          Each AppImage has a signed [build provenance attestation](https://github.com/$GITHUB_REPOSITORY/attestations), which shows it was built by this repository's release workflow. To verify it, use the [GitHub CLI](https://cli.github.com/):
           \`\`\`
           gh attestation verify DingusPPC-x86_64.AppImage -R $GITHUB_REPOSITORY
           \`\`\`
 
-          The build is reproducible: see [Reproducing a release](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/BUILD.md#reproducing-a-release).
+          The builds are reproducible: see [Reproducing a release](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/BUILD.md#reproducing-a-release).
           NOTES
-          gh release create "$TAG" --target "$GITHUB_SHA" --title "DingusPPC $TAG" --latest="$LATEST" --notes-file notes.md \
-            out/DingusPPC-x86_64.AppImage out/DingusPPC-x86_64.AppImage.sha256 \
-            out/DingusPPC-x86_64.AppImage.zsync build-inputs.env
+          gh release delete "$TAG" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "DingusPPC $TAG" --latest="$LATEST" --notes-file notes.md out/*

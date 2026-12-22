@@ -1,5 +1,6 @@
 # Build environment for the DingusPPC AppImage, based on Ubuntu 22.04.
-# The resulting AppImage runs on distributions with glibc >= 2.35.
+# The resulting AppImage runs on distributions with glibc >= 2.35. Works for x86_64 and aarch64:
+# the image is for the platform podman builds it for.
 #
 # Build it through ../../build.sh: it mounts the repository's scripts at /recipe-scripts and its
 # cache/ directory at /cache, where the SDL clone is kept.
@@ -17,12 +18,13 @@ FROM ${BASE_IMAGE}
 ARG DEBIAN_FRONTEND=noninteractive
 
 # With UBUNTU_SNAPSHOT (e.g. 20261220T223912Z), packages come from the Ubuntu archive as it was
-# then. The snapshot is served over https, and ca-certificates is not in the base image yet: apt
-# still checks the archive's signatures, so the first install skips only the TLS certificate check.
+# then. That includes arm64, which otherwise has its own server, ports.ubuntu.com. The snapshot is
+# served over https, and ca-certificates is not in the base image yet: apt still checks the archive's
+# signatures, so the first install skips only the TLS certificate check.
 ARG UBUNTU_SNAPSHOT=
 RUN set -e; apt_opts=; \
     if [ -n "$UBUNTU_SNAPSHOT" ]; then \
-        sed -i -E "s#http://(archive|security)\.ubuntu\.com/ubuntu/?#https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/#" /etc/apt/sources.list; \
+        sed -i -E "s#http://(archive|security|ports)\.ubuntu\.com/ubuntu(-ports)?/?#https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/#" /etc/apt/sources.list; \
         echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/50snapshot; \
         apt_opts="-o Acquire::https::Verify-Peer=false"; \
     fi; \
@@ -62,30 +64,36 @@ RUN /recipe-scripts/git-cache.sh /cache/git "$SDL_REPO" "${SDL_VERSION:+release-
 
 # AppImage tooling: linuxdeploy gathers the libraries, appimagetool packs the AppDir with the
 # runtime. Extracted instead of run as AppImages: there is no FUSE in the container. The runtime
-# is downloaded here, so packaging needs no network. A *_SHA256 that is given is checked.
-ARG LINUXDEPLOY_URL=https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+# is downloaded here, so packaging needs no network. A *_SHA256 that is given is checked. An empty
+# *_URL stands for the "continuous" release for the image's architecture. Tools for another
+# architecture are refused.
+ARG LINUXDEPLOY_URL=
 ARG LINUXDEPLOY_SHA256=
-ARG APPIMAGETOOL_URL=https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+ARG APPIMAGETOOL_URL=
 ARG APPIMAGETOOL_SHA256=
-ARG RUNTIME_URL=https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+ARG RUNTIME_URL=
 ARG RUNTIME_SHA256=
-ENV APPIMAGE_RUNTIME=/opt/runtime-x86_64
-RUN set -e; mkdir -p /opt; cd /opt; \
+ENV APPIMAGE_RUNTIME=/opt/appimage-runtime
+RUN set -e; mkdir -p /opt; cd /opt; arch=$(uname -m); \
+    elf_machine() { od -An -j18 -N2 -tx1 "$1"; }; \
     fetch() { \
         curl -fsSL -o "$2" "$1"; if [ -n "$3" ]; then echo "$3  $2" | sha256sum -c -; fi; \
+        if [ "$(elf_machine "$2")" != "$(elf_machine /bin/sh)" ]; then echo "$1 is not for $arch" >&2; exit 1; fi; \
         echo "${4}_URL=$1" >> /opt/tools.env; echo "${4}_SHA256=$(sha256sum < "$2" | cut -d' ' -f1)" >> /opt/tools.env; \
     }; \
     : > /opt/tools.env; \
     for tool in linuxdeploy appimagetool; do \
         case $tool in \
-            linuxdeploy) url=$LINUXDEPLOY_URL sum=$LINUXDEPLOY_SHA256 key=LINUXDEPLOY ;; \
-            appimagetool) url=$APPIMAGETOOL_URL sum=$APPIMAGETOOL_SHA256 key=APPIMAGETOOL ;; \
+            linuxdeploy) url=${LINUXDEPLOY_URL:-https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-$arch.AppImage} sum=$LINUXDEPLOY_SHA256 key=LINUXDEPLOY ;; \
+            appimagetool) url=${APPIMAGETOOL_URL:-https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$arch.AppImage} sum=$APPIMAGETOOL_SHA256 key=APPIMAGETOOL ;; \
         esac; \
         fetch "$url" $tool.AppImage "$sum" $key; \
+        # Without the AppImage marker in the ELF header, it also runs under QEMU user emulation.
+        printf '\0\0\0' | dd of=$tool.AppImage bs=1 seek=8 conv=notrunc status=none; \
         chmod +x $tool.AppImage; ./$tool.AppImage --appimage-extract >/dev/null; rm $tool.AppImage; \
         mv squashfs-root $tool; chmod -R a+rX $tool; ln -s /opt/$tool/AppRun /usr/local/bin/$tool; \
     done; \
-    fetch "$RUNTIME_URL" "$APPIMAGE_RUNTIME" "$RUNTIME_SHA256" RUNTIME; chmod 644 "$APPIMAGE_RUNTIME"; \
+    fetch "${RUNTIME_URL:-https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-$arch}" "$APPIMAGE_RUNTIME" "$RUNTIME_SHA256" RUNTIME; chmod 644 "$APPIMAGE_RUNTIME"; \
     ln -s /opt/appimagetool/usr/bin/zsyncmake /usr/local/bin/zsyncmake
 
 # The audio backends of cubeb, DingusPPC's sound library (dlopen()ed from the host at runtime too).

@@ -97,7 +97,7 @@ if [ -n "$(git -C "$RECIPE" status --porcelain 2>/dev/null)" ]; then recipe_comm
     echo "  commit:          $src_commit"
     echo "  commit date:     $(date -u -d "@$SOURCE_DATE_EPOCH" '+%F %T') UTC"
     echo "AppImage recipe:   $recipe_commit"
-    echo "Build environment: ${DPPC_DISTRO:-unknown}, $(cat /etc/dingusppc-compiler 2>/dev/null || echo "unknown compiler")"
+    echo "Build environment: ${DPPC_DISTRO:-unknown}, $(uname -m), $(cat /etc/dingusppc-compiler 2>/dev/null || echo "unknown compiler")"
     echo "CMake options:     ${CMAKE_EXTRA_ARGS:-(none)}"
     echo "Update info:       ${DPPC_UPDATE_INFORMATION:-(none)}"
     echo
@@ -111,8 +111,9 @@ ICON=/work/dingusppc.png
 cp "$SRC/icon.png" "$ICON"
 
 echo ">> Bundling libraries"
-OUTNAME="DingusPPC-x86_64.AppImage"
-export ARCH=x86_64
+ARCH=$(uname -m)
+export ARCH
+OUTNAME="DingusPPC-$ARCH.AppImage"
 linuxdeploy --appdir "$APPDIR" \
     --executable "$APPDIR/usr/bin/dingusppc" \
     --custom-apprun "$RECIPE/appimage/AppRun" \

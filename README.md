@@ -9,8 +9,9 @@ up in a configuration file or on the command line.
 
 ## What you need
 
-- A 64-bit x86 PC running Linux with glibc 2.35 or newer. That includes Ubuntu 22.04 and newer,
-  Debian 12 and newer, and current Fedora, Arch and openSUSE.
+- A 64-bit PC (x86_64) or 64-bit ARM computer (aarch64) running Linux with glibc 2.35 or newer.
+  That includes Ubuntu 22.04 and newer, Debian 12 and newer, and current Fedora, Arch and openSUSE.
+  The ARM version has only been tested in emulation so far, not on a real ARM computer.
 - A ROM file of a supported Mac. The AppImage does not include one. The Power Macintosh 6100, 7500
   and G3 Beige work best.
 - A disk, CD or floppy image to start from. According to the upstream manual, Mac OS 7.1.2 to
@@ -18,8 +19,14 @@ up in a configuration file or on the command line.
 
 ## Getting started
 
-1. Download the latest
-   [DingusPPC-x86_64.AppImage](https://github.com/Korkman/dingusppc-appimage/releases/latest/download/DingusPPC-x86_64.AppImage).
+1. Download the latest AppImage for your computer:
+   - Intel or AMD:
+     [DingusPPC-x86_64.AppImage](https://github.com/Korkman/dingusppc-appimage/releases/latest/download/DingusPPC-x86_64.AppImage)
+   - ARM:
+     [DingusPPC-aarch64.AppImage](https://github.com/Korkman/dingusppc-appimage/releases/latest/download/DingusPPC-aarch64.AppImage)
+
+   `uname -m` prints which one you need. The rest of this page uses the x86_64 name.
+
    Every new upstream release gets an AppImage here within about an hour, with the same version
    name; older ones are on the [releases page](https://github.com/Korkman/dingusppc-appimage/releases).
 2. Make it executable, either in your file manager (Properties → Permissions) or in a terminal:
@@ -172,6 +179,8 @@ Mac ROMs are copyrighted by Apple and cannot be included. Read the ROM from a Ma
 - AppImages need FUSE, which nearly every desktop has. Without it, run
   `./DingusPPC-x86_64.AppImage --appimage-extract-and-run`.
 - A message about `GLIBC` means your distribution is older than the AppImage supports.
+- `Exec format error` or `cannot execute binary file` means you have the AppImage for the
+  other kind of processor (see Getting started).
 - `SDL_CreateWindow failed` can mean that OpenGL, which the emulator needs, does not work on your system.
 - A message about a missing `.so` library means the AppImage expected your system to provide it.
   Please [report it](https://github.com/Korkman/dingusppc-appimage/issues), with your

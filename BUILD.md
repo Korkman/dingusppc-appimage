@@ -10,18 +10,40 @@ podman container, so the host only needs podman. For using the AppImage, see [RE
 ./build.sh -r Alpha105              # a branch, tag or commit
 ./build.sh -s ~/src/dingusppc       # a local source tree instead of git
 ./build.sh -- -DDPPC_68K_DEBUGGER=OFF   # extra CMake options after --
+./build.sh -p aarch64               # for another architecture than this machine's
 ./build.sh -n                       # rebuild the container image without the layer cache
 ./build.sh -i build-inputs.env      # pin the build environment (see Reproducible builds)
 ```
 
-The result is written to `out/DingusPPC-x86_64.AppImage`, along with a `.sha256` file. Each
-build replaces the previous one. The build log shows the version built (from `git describe`).
+The result is written to `out/DingusPPC-<arch>.AppImage`, along with a `.sha256` file. `<arch>` is
+`x86_64` or `aarch64`. Each build replaces the previous one for the same architecture. The build log
+shows the version built (from `git describe`).
 
 To embed AppImage update information, set `DPPC_UPDATE_INFORMATION`, for example
-`DPPC_UPDATE_INFORMATION='gh-releases-zsync|owner|repo|latest|DingusPPC-x86_64.AppImage.zsync' ./build.sh`.
-The build then also writes `out/DingusPPC-x86_64.AppImage.zsync`, which must be published next
+`DPPC_UPDATE_INFORMATION='gh-releases-zsync|owner|repo|latest|DingusPPC-x86_64.AppImage.zsync' ./build.sh`
+(with the name of the architecture being built).
+The build then also writes `out/DingusPPC-<arch>.AppImage.zsync`, which must be published next
 to the AppImage. Local builds leave it out by default, so they don't offer updates to the
 official releases. The release workflow sets it to this repository's latest release.
+
+### Architectures
+
+The build runs in a container of the target architecture, so nothing is cross-compiled. By default, that
+is the architecture of your machine. `-p` chooses another one, which then runs through QEMU:
+```sh
+sudo apt install qemu-user-binfmt    # once; on Ubuntu 24.04, Debian 12 and older: qemu-user-static
+./build.sh -p aarch64
+```
+This is much slower than on a machine of that architecture, mainly the first time, when the
+container image is built. The images of both architectures and their compiler caches are kept side by side.
+
+An AppImage for another architecture does not start directly under QEMU: the marker that identifies
+an AppImage keeps the kernel from recognizing the program. Remove it from a copy to test it:
+```sh
+cp out/DingusPPC-aarch64.AppImage test.AppImage
+printf '\0\0\0' | dd of=test.AppImage bs=1 seek=8 conv=notrunc
+./test.AppImage --appimage-extract-and-run list machines
+```
 
 ## Caching
 
@@ -50,8 +72,8 @@ ones. With `-i`, every changed value rebuilds the layers that use it.
 ## Reproducible builds
 
 A build is reproducible when its inputs are pinned. Building the same DingusPPC version with
-the same commit of this repository and the same inputs then gives a bit-identical AppImage, on
-any machine, with or without caches. Every release is built this way, so anyone can check that
+the same commit of this repository, the same inputs and the same architecture then gives a
+bit-identical AppImage, on any machine, with or without caches. Every release is built this way, so anyone can check that
 it was built from the sources it claims (see Reproducing a release).
 
 Two things make this work:
@@ -77,6 +99,8 @@ Two things make this work:
   scripts/resolve-inputs.sh > build-inputs.env    # needs curl, jq and sha256sum
   ./build.sh -i build-inputs.env
   ```
+  The tools differ between architectures, so for another one than your machine's, name it:
+  `scripts/resolve-inputs.sh aarch64`, then `./build.sh -p aarch64`.
 - **Fixed timestamps.** `SOURCE_DATE_EPOCH` is set to the time of the DingusPPC commit being
   built. GCC would use it for `__DATE__`, too. Every file in the AppImage
   gets it as its modification time, and so do the squashfs and the `.zsync` file.
@@ -102,17 +126,17 @@ Build inputs (see BUILD.md, Reproducing a release):
   ...
 ```
 (This is shortened. The file is also in the AppImage, at `usr/share/dingusppc-appimage/build-info.txt`.)
-Each release also has its inputs as `build-inputs.env`. To rebuild a release, check out the
-recipe commit, then build the same tag with the release's inputs and update information:
+Each release also has its inputs as `build-inputs-<arch>.env`. To rebuild a release, check out the
+recipe commit, then build the same tag with the release's inputs and update information. For x86_64:
 ```sh
 git clone https://github.com/Korkman/dingusppc-appimage && cd dingusppc-appimage
 git checkout <AppImage recipe commit>
-curl -fsSLO https://github.com/Korkman/dingusppc-appimage/releases/download/<tag>/build-inputs.env
-DPPC_UPDATE_INFORMATION='<Update info>' ./build.sh -i build-inputs.env -r <tag>
+curl -fsSLO https://github.com/Korkman/dingusppc-appimage/releases/download/<tag>/build-inputs-x86_64.env
+DPPC_UPDATE_INFORMATION='<Update info>' ./build.sh -p x86_64 -i build-inputs-x86_64.env -r <tag>
 sha256sum out/DingusPPC-x86_64.AppImage
 ```
 The checksum matches the one in the release notes and in the release's `.sha256` file. For a
-release, the inputs block of `--build-info` is the same as `build-inputs.env`, so it can be saved
+release, the inputs block of `--build-info` is the same as that file, so it can be saved
 and passed to `-i` instead.
 
 A build with unpinned inputs records them too: the tag of the base image, an empty
@@ -123,18 +147,19 @@ downloaded. That shows what was used, but such a build cannot be repeated once t
 
 [.github/workflows/upstream-release.yml](.github/workflows/upstream-release.yml) checks every hour
 whether upstream's newest release has a release here with the same tag. Prereleases count, because
-upstream marks every release as one; drafts do not. If not, it pins the build inputs with `scripts/resolve-inputs.sh`, runs
-`./build.sh -i build-inputs.env -r <tag>`, and publishes a release with that tag. The release
-contains the AppImage, its `.sha256` and `.zsync` files, and `build-inputs.env`. Its notes link to
-the upstream release, give the checksum and point to Reproducing a release.
+upstream marks every release as one; drafts do not. If not, it builds the AppImages for x86_64 and aarch64
+in parallel, each on a runner of that architecture: it pins the build inputs with `scripts/resolve-inputs.sh` and runs
+`./build.sh`. When both have succeeded, it publishes a release with that tag. The release
+contains the AppImages, their `.sha256` and `.zsync` files, and the inputs, `build-inputs-<arch>.env`. Its notes link to
+the upstream release, give the checksums and point to Reproducing a release.
 
-The AppImage also gets a signed [build provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)
+Each AppImage also gets a signed [build provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)
 (SLSA provenance, signed keylessly through Sigstore with the workflow's identity). It records which
 workflow, commit and run built the file, and `gh attestation verify DingusPPC-x86_64.AppImage
 -R <owner>/<repo>` checks it. The attestation sits beside the AppImage, not inside it, so
 signing doesn't affect reproducibility. The AppImage
 carries update information pointing to the latest release here. The `cache/` directory is kept
-between runs with `actions/cache`. The container image is built from scratch each time.
+between runs, one per architecture, with `actions/cache`. The container image is built from scratch each time.
 
 To run it by hand, use **Run workflow** on the Actions tab. **tag** builds a given upstream
 release instead of the newest, and **replace** rebuilds a release that already exists here,
@@ -156,7 +181,7 @@ It then shows a button on the Actions tab to turn the workflow back on.
 | `scripts/git-cache.sh` | Checks out a ref (or the newest matching tag) through the bare mirror in `cache/git/` |
 | `scripts/make-config.py` | Container side: makes the default `dingusppc.conf` from `appimage/dingusppc.conf.in` and the built emulator's own list of machines, properties and defaults |
 | `scripts/resolve-inputs.sh` | Prints the current concrete value of every build input, for `./build.sh -i` |
-| `.github/workflows/upstream-release.yml` | Hourly check for upstream releases; builds and releases the AppImage |
+| `.github/workflows/upstream-release.yml` | Hourly check for upstream releases; builds and releases the AppImages |
 | `RAMBANKS.md` | User documentation of memory sizes and RAM banks, made by `scripts/make-config.py` |
 | `appimage/AppRun` | AppImage entry point: answers `--build-info`, finds the configuration file (`--config`, `$DPPC_CONFIG`, a portable folder, or `dingusppc.conf` beside the AppImage), creates it if it is missing, changes to its folder, reads it and turns its lines into options, then starts the emulator |
 | `appimage/` | Desktop file, AppStream metadata and the hand-written part of `dingusppc.conf`. The icon is upstream's `icon.png` |
@@ -166,13 +191,16 @@ It then shows a button on the Actions tab to turn the workflow back on.
 **ubuntu-22.04** (default): GCC 12 from the Ubuntu archive, and SDL2 built from source
 (`SDL_VERSION` build argument in the Containerfile), because Ubuntu 22.04 packages the old 2.0.20.
 Packages come from the live Ubuntu archive, or from the snapshot at `UBUNTU_SNAPSHOT`.
+It works for x86_64 and aarch64.
 The AppImage needs glibc 2.35 or newer. It has been tested starting on
-Debian 12, Ubuntu 22.04 and 24.04, Fedora, Arch and openSUSE Tumbleweed.
+Debian 12, Ubuntu 22.04 and 24.04, Fedora, Arch and openSUSE Tumbleweed. The aarch64 one has been tested on the same ones except Arch,
+but only under QEMU, not on real hardware.
 
 To add another environment, create `containers/<name>/Containerfile`. It must provide:
 - a toolchain for C and C++20 (with `CC`/`CXX` set if it isn't the default), CMake, Ninja and pkg-config
 - SDL2 with its CMake files, and the PulseAudio, ALSA and JACK headers. cubeb leaves out a backend
   without a warning if its header is missing.
+- for `-p`, everything for the architecture of the platform podman builds for
 - `linuxdeploy`, `appimagetool` and `zsyncmake` on `PATH` (extracted, since there is no FUSE in
   the container), `APPIMAGE_RUNTIME` pointing to a downloaded AppImage runtime,
   `git` and `ccache`
