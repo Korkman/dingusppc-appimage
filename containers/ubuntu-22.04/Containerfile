@@ -33,7 +33,7 @@ RUN set -e; apt_opts=; \
 # Toolchain and packaging tools.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         curl git file xz-utils patchelf desktop-file-utils \
-        build-essential gcc-12 g++-12 cmake ninja-build pkg-config ccache \
+        build-essential gcc-12 g++-12 cmake ninja-build pkg-config ccache python3 \
     && rm -rf /var/lib/apt/lists/*
 
 ENV CC=gcc-12 CXX=g++-12

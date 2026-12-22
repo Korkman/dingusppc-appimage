@@ -4,8 +4,8 @@
 Macintosh 6100, 7500 and G3 Beige. This project packs it as an AppImage: one file that runs on
 most Linux desktops, with nothing to install.
 
-DingusPPC is experimental: upstream calls it "highly unfinished". It has no settings window and is
-operated from the command line.
+DingusPPC is experimental: upstream calls it "highly unfinished". It has no settings window: you set it
+up in a configuration file or on the command line.
 
 ## What you need
 
@@ -26,12 +26,19 @@ operated from the command line.
    ```
    chmod +x DingusPPC-x86_64.AppImage
    ```
-3. Make a folder for your Mac, with the ROM and disk images in it, and start the emulator from
-   there in a terminal:
+3. Move it to a folder of its own, such as `~/Macs`, because its files will appear next to it.
+4. Start it once, by double-click or with `./DingusPPC-x86_64.AppImage`. It stops, because it has no ROM
+   yet, but creates the configuration file `dingusppc.conf` next to the AppImage.
+5. Put the ROM and disk images in the same folder. `dingusppc.conf` expects a ROM named `bootrom.bin` and a
+   hard disk image named `system.dsk`. Name your files like that, or change the names in the file. To
+   start from a CD, set `cdr_img`, too:
    ```
-   cd ~/Macs/g3
-   ~/Applications/DingusPPC-x86_64.AppImage -b g3.rom --rambank1_size 128 --hdd_img system.img --cdr_img install.iso
+   bootrom = bootrom.bin
+   hdd_img = system.dsk
+   cdr_img = install.iso
    ```
+   Without a hard disk image, put a `#` before the `hdd_img` line.
+6. Start it again.
 
 The machine is recognized from the ROM. The upstream
 [user manual](https://github.com/dingusdev/dingusppc/blob/master/zdocs/users/manual.md) explains the
@@ -48,39 +55,79 @@ gh attestation verify DingusPPC-x86_64.AppImage -R Korkman/dingusppc-appimage
 ```
 The builds are also reproducible: the release notes link to how to build the same file yourself.
 
-## Files it writes
+## The configuration file
 
-DingusPPC writes these files to the folder it is started from:
+The AppImage reads `dingusppc.conf` from the folder it is in, wherever you start it from. The file lists
+the settings with a description, its default and its valid values for each machine. Most are
+commented out at first, so the emulator's defaults apply. To change one, remove the `#` and set the
+value. Only these are set: `bootrom` and `hdd_img`, the names of the ROM and the hard disk image;
+`mon_id`, a 17-inch multiscan monitor; `ram`, the memory size in MiB; and `realtime`, which
+keeps double clicks and key repeat at their normal pace. `--deterministic` on the
+command line turns `realtime` off again.
+
+- Any long option of the emulator works: `--hdd_img system.dsk` on the command line is
+  `hdd_img = system.dsk` in the file, and a switch like `--realtime` is `realtime = on`.
+- `ram` is an option of the AppImage, also as `--ram 256` on the command line. It is the total memory in
+  MiB. 16, 32, 64, 128 and 256 work for most machines. If `machine` is set, too, others such as 192 on a
+  G3 work as well. See [RAMBANKS.md](RAMBANKS.md) for details and other RAM layouts.
+- Options on the command line take precedence over the file. `--cdr_img other.iso` replaces its
+  `cdr_img` for one start.
+- Relative paths start at the configuration file's folder. `~` does not work in the file.
+- That goes for the other options on the command line too: they do not start at your current folder.
+  Give full paths there, for example `--cdr_img "$PWD/install.iso"`.
+
+The AppImage creates the file only if it is missing, and never changes it. After an update, compare
+your file with the new version's defaults, which `--default-config` prints and
+`--create-config FILE` writes to a new file. It does not overwrite existing files. To start over, delete
+the file.
+
+The emulator keeps these files in the configuration file's folder, too:
 
 | File | Contents |
 |---|---|
 | `nvram.bin`, `pram.bin` | The Mac's saved settings, such as the startup disk |
 | `dingusppc.log` | The emulator's log, which grows with every start |
 
-So give each Mac its own folder, and start the emulator from that folder. Or name the folder with
-`-w`, as the first option, so that the paths after it are relative to that folder:
+### Another configuration file, or several Macs
+
+`--config` names another configuration file, which is created if it is missing. Its folder must exist:
 ```
-DingusPPC-x86_64.AppImage -w ~/Macs/g3 -b g3.rom --hdd_img system.img
+./DingusPPC-x86_64.AppImage --config ~/Macs/g3/dingusppc.conf
 ```
+The environment variable `DPPC_CONFIG` does the same. `--config` takes precedence over it. Relative
+names start at your current folder.
+
+Give each Mac a folder of its own. Two configuration files in one folder would share the saved settings
+in `nvram.bin` and `pram.bin`.
+
+### Portable folders
+
+The AppImage and its files can move to another place or computer together. To keep the files out of the
+AppImage's own folder, create a portable folder for them:
+```
+./DingusPPC-x86_64.AppImage --appimage-portable-home
+```
+This creates `DingusPPC-x86_64.AppImage.home`, and `dingusppc.conf` is then in
+`.config/dingusppc-appimage` in there. With `--appimage-portable-config`, it is in
+`DingusPPC-x86_64.AppImage.config/dingusppc-appimage`. `--config` and `DPPC_CONFIG` take precedence.
 
 ## Starting it without a terminal
 
-Started without options, by double-click for example, the emulator boots a ROM named `bootrom.bin`
-from the current folder. If there is none, the AppImage looks in the folder it is in itself.
-No disks are attached that way, so a small script per Mac is more useful:
+Once `dingusppc.conf` names a ROM and disks, a double-click starts the Mac. For several Macs, write a
+small script for each:
 ```
 #!/bin/sh
-cd ~/Macs/g3 && exec ~/Applications/DingusPPC-x86_64.AppImage -b g3.rom --rambank1_size 128 --hdd_img system.img
+exec ~/Applications/DingusPPC-x86_64.AppImage --config ~/Macs/g3/dingusppc.conf
 ```
 
 For an entry in your application menu, save this as `~/.local/share/applications/mac-g3.desktop`,
-with `Exec` set to the full path of your script:
+with `Exec` set to the full path of the AppImage or your script:
 ```
 [Desktop Entry]
 Type=Application
 Name=Power Macintosh G3
 Comment=Emulated with DingusPPC
-Exec=/home/you/Macs/g3/start.sh
+Exec=/home/you/Applications/mac-g3.sh
 Terminal=true
 Categories=System;Emulator;
 ```
@@ -89,7 +136,9 @@ The terminal shows messages, and the debugger if the emulator stops with an erro
 To update, replace the AppImage file with the new one. [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever),
 [AppImageLauncher](https://github.com/TheAssassin/AppImageLauncher) and
 [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) can also update it in place,
-downloading only the parts that changed.
+downloading only the parts that changed. Gear Lever and AppImageLauncher
+move the AppImage to their own folder, and it then looks for `dingusppc.conf` there: move your files along, or
+use `--config`.
 
 ## Command line
 
@@ -97,6 +146,8 @@ downloading only the parts that changed.
 ./DingusPPC-x86_64.AppImage --help             # the emulator's options
 ./DingusPPC-x86_64.AppImage list machines      # the machines it emulates
 ./DingusPPC-x86_64.AppImage list properties    # machine settings: memory, disks, monitor, ...
+./DingusPPC-x86_64.AppImage --default-config   # print the default configuration file
+./DingusPPC-x86_64.AppImage --create-config g3.conf   # write it to a new file
 ./DingusPPC-x86_64.AppImage --build-info       # versions and commits it was built from
 ./DingusPPC-x86_64.AppImage --appimage-help    # options of the AppImage runtime
 ```
@@ -110,8 +161,14 @@ Mac ROMs are copyrighted by Apple and cannot be included. Read the ROM from a Ma
 
 ### The AppImage does not start
 - Check that it is executable (see Getting started), and start it in a terminal to see its messages.
-- `File does not exist: bootrom.bin` means that no ROM was given. Use `-b`.
-- If it stops without a message, look at the end of `dingusppc.log`.
+- `File does not exist` means the ROM was not found. Relative paths start at the folder of
+  `dingusppc.conf` (see The configuration file). If it names `bootrom.bin`, give your ROM
+  that name or set `bootrom` in `dingusppc.conf`.
+- `could not open image file` means a disk image was not found. Set `hdd_img` in `dingusppc.conf`, or put a `#`
+  before it if you have none.
+- If it stops without a message, look at the end of `dingusppc.log`, next to `dingusppc.conf`.
+- `cannot create ... dingusppc.conf` means the AppImage is in a folder you cannot write to. Move it, or use
+  `--config`.
 - AppImages need FUSE, which nearly every desktop has. Without it, run
   `./DingusPPC-x86_64.AppImage --appimage-extract-and-run`.
 - A message about `GLIBC` means your distribution is older than the AppImage supports.
@@ -119,6 +176,10 @@ Mac ROMs are copyrighted by Apple and cannot be included. Read the ROM from a Ma
 - A message about a missing `.so` library means the AppImage expected your system to provide it.
   Please [report it](https://github.com/Korkman/dingusppc-appimage/issues), with your
   distribution, the message, and the output of `--build-info`.
+
+### The Mac forgets the time I set
+The Mac's clock is set to your computer's date and local time at every start. A time set inside the Mac
+only lasts until the emulator is closed. To start at another date, set `start-date` in `dingusppc.conf`.
 
 ### Something goes wrong inside the emulated Mac
 That is most likely DingusPPC itself. See the

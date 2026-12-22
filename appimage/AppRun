@@ -1,13 +1,61 @@
 #!/bin/sh
 # AppImage entry point for DingusPPC.
 #
-# Answers --build-info, then starts the emulator in the current directory, so paths on the command
-# line mean what they mean for any other program.
+# Reads the configuration file (dingusppc.conf beside the AppImage, unless --config or $DPPC_CONFIG
+# names another one) and starts the emulator with its settings, in the file's directory: the emulator
+# keeps its NVRAM, PRAM and log in the current directory, and relative paths start there.
 
 HERE=${APPDIR:-$(dirname "$(readlink -f "$0")")}
+unset CDPATH
+
+fail() {
+    echo "DingusPPC AppImage: $*" >&2
+    exit 1
+}
+
+# Take --config and --ram out of the arguments, because the emulator does not know them. The loop goes
+# through the original arguments and puts the others back in the same order.
+CONFIG=${DPPC_CONFIG:-}
+RAM=
+expect=
+for arg in "$@"; do
+    shift
+    case $expect in
+        config) CONFIG=$arg expect=; [ -n "$CONFIG" ] || fail "--config needs a file name"; continue ;;
+        ram) RAM=$arg expect=; [ -n "$RAM" ] || fail "--ram needs a size in MiB"; continue ;;
+    esac
+    case $arg in
+        --config) expect=config ;;
+        --config=*) CONFIG=${arg#--config=}; [ -n "$CONFIG" ] || fail "--config needs a file name" ;;
+        --ram) expect=ram ;;
+        --ram=*) RAM=${arg#--ram=}; [ -n "$RAM" ] || fail "--ram needs a size in MiB" ;;
+        *) set -- "$@" "$arg" ;;
+    esac
+done
+case $expect in
+    config) fail "--config needs a file name" ;;
+    ram) fail "--ram needs a size in MiB" ;;
+esac
+
 case "${1:-}" in
     --build-info|--version)
-        cat "$HERE/usr/share/dingusppc/build-info.txt"
+        cat "$HERE/usr/share/dingusppc-appimage/build-info.txt"
+        exit 0
+        ;;
+    --default-config)
+        cat "$HERE/usr/share/dingusppc-appimage/dingusppc.conf"
+        exit 0
+        ;;
+    --create-config|--create-config=*)
+        case $1 in
+            *=*) file=${1#*=} ;;
+            *) file=${2:-} ;;
+        esac
+        [ -n "$file" ] || fail "--create-config needs a file name"
+        [ ! -e "$file" ] || fail "$file already exists"
+        # noclobber: never overwrite, even if the file appears just now
+        ( set -C; cat "$HERE/usr/share/dingusppc-appimage/dingusppc.conf" > "$file" ) || fail "cannot create $file"
+        echo "Created $file"
         exit 0
         ;;
     --help)
@@ -15,18 +63,215 @@ case "${1:-}" in
 AppImage options:
   --build-info, --version
     show the versions, commits and build inputs this AppImage was made from
+  --default-config
+    print the default configuration file
+  --create-config FILE
+    write the default configuration file to FILE, which must not exist yet, and exit
   --appimage-help
     options of the AppImage runtime (extract, portable home, ...)
+  --config FILE, or DPPC_CONFIG=FILE (environment variable)
+    use this configuration file instead of dingusppc.conf beside the AppImage; it is created
+    if it is missing. The emulator runs in the file's directory: it keeps its nvram.bin,
+    pram.bin and dingusppc.log there, and relative paths in other options start there
+  --ram MIB
+    total memory in MiB, divided among the RAM banks; not together with --rambankN_size. More
+    sizes work if the machine is set
+  --ram and the options below can also be set in the configuration file.
 
 HELP
+        exec "$HERE/usr/bin/dingusppc" "$@"
+        ;;
+    -h|--help-all|list)
+        exec "$HERE/usr/bin/dingusppc" "$@"
         ;;
 esac
 
-# Without arguments the emulator boots bootrom.bin from the current directory. If there is none,
-# look in the AppImage's directory: file managers and menu entries may start it anywhere. APPIMAGE
-# is set by the AppImage runtime.
-if [ $# -eq 0 ] && [ ! -e bootrom.bin ] && [ -n "${APPIMAGE:-}" ]; then
-    cd "$(dirname "$APPIMAGE")" || echo "DingusPPC AppImage: cannot change to the AppImage's directory" >&2
+# Without --config or DPPC_CONFIG, the file is beside the AppImage. But if there is a portable directory
+# (DingusPPC-x86_64.AppImage.config or .home), it is in there. The AppImage runtime points
+# XDG_CONFIG_HOME and HOME to these. XDG_CONFIG_HOME counts only with a .config directory, because
+# one set in the user's session would lead out of the .home directory.
+hint=
+if [ -z "$CONFIG" ]; then
+    if [ -n "${APPIMAGE:-}" ] && [ -d "$APPIMAGE.config" ]; then
+        dir=${XDG_CONFIG_HOME:-$APPIMAGE.config}/dingusppc-appimage
+        mkdir -p "$dir"
+    elif [ -n "${APPIMAGE:-}" ] && [ -d "$APPIMAGE.home" ]; then
+        dir=$HOME/.config/dingusppc-appimage
+        mkdir -p "$dir"
+    elif [ -n "${APPIMAGE:-}" ]; then
+        dir=$(dirname "$APPIMAGE")
+    else
+        dir=$PWD    # an extracted AppImage, started through AppRun
+    fi
+    CONFIG=${dir%/}/dingusppc.conf
+    hint=" (use --config FILE to keep it elsewhere)"
+fi
+
+case $CONFIG in
+    /*) ;;
+    *) CONFIG=$PWD/$CONFIG ;;
+esac
+config_path=$CONFIG
+case $CONFIG in */) fail "the configuration file $config_path is a directory" ;; esac
+[ ! -d "$CONFIG" ] || fail "the configuration file $config_path is a directory"
+dir=${CONFIG%/*}
+cd "${dir:-/}" || fail "cannot change to the directory of the configuration file $config_path"
+CONFIG=./${CONFIG##*/}
+if [ ! -e "$CONFIG" ]; then
+    cat "$HERE/usr/share/dingusppc-appimage/dingusppc.conf" > "$CONFIG" || fail "cannot create $config_path$hint"
+    echo "DingusPPC AppImage: created the configuration file $config_path" >&2
+fi
+[ -r "$CONFIG" ] || fail "cannot read $config_path"
+[ -w . ] || echo "DingusPPC AppImage: ${dir:-/} is not writable, so the Mac's settings will not be saved" >&2
+
+# Names of the options on the command line. The emulator does not accept most options twice, so these
+# are left out of the ones from the configuration file. MACHINE is needed to divide the memory.
+GIVEN=" "
+MACHINE=
+expect=
+for arg in "$@"; do
+    if [ -n "$expect" ]; then MACHINE=$arg expect=; continue; fi
+    case $arg in
+        --machine|-m) expect=1; GIVEN="${GIVEN}machine " ;;
+        --machine=*) MACHINE=${arg#*=}; GIVEN="${GIVEN}machine " ;;
+        --?*) name=${arg#--}; GIVEN="$GIVEN${name%%=*} " ;;
+        -b*) GIVEN="${GIVEN}bootrom " ;;
+        -k*) GIVEN="${GIVEN}keyboard " ;;
+        -m*) MACHINE=${arg#-m}; GIVEN="${GIVEN}machine " ;;
+        -w*) GIVEN="${GIVEN}workingdir " ;;
+    esac
+done
+# The emulator refuses realtime in its strict deterministic mode, and the default file turns it on.
+case $GIVEN in *" deterministic "*) GIVEN="${GIVEN}realtime " ;; esac
+
+# Memory is set either with ram or with rambankN_size. Whichever is on the command line replaces both
+# kinds from the configuration file, except that single banks override single banks.
+BANKS=
+case $GIVEN in *" rambank"*) BANKS=1 ;; esac
+if [ -n "$RAM" ] && [ -n "$BANKS" ]; then fail "use either --ram or --rambankN_size, not both"; fi
+file_ram= file_banks=
+file_date=
+
+# Sets TRIMMED to $1 without white space around it (including the CR of DOS line ends).
+trim() {
+    TRIMMED=${1#"${1%%[![:space:]]*}"}
+    TRIMMED=${TRIMMED%"${TRIMMED##*[![:space:]]}"}
+}
+
+# Each "name = value" becomes --name=value, which the emulator accepts for every option, switches
+# (name = on) included. The file is only read, never run as shell code.
+if [ -r "$CONFIG" ]; then
+    number=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        number=$((number + 1))
+        trim "$line"; line=$TRIMMED
+        case $line in ''|'#'*) continue ;; esac
+        trim "${line%%=*}"; name=$TRIMMED
+        case $line in *=*) ;; *) name= ;; esac
+        case $name in
+            ''|-*|*[!A-Za-z0-9_-]*)
+                echo "DingusPPC AppImage: $config_path line $number is not \"name = value\", ignored: $line" >&2
+                continue ;;
+        esac
+        trim "${line#*=}"; value=$TRIMMED
+        case $value in '"'*'"') value=${value#'"'}; value=${value%'"'} ;; esac
+        [ -n "$value" ] || continue
+        case $name in
+            ram) file_ram=$value; continue ;;
+            rambank*) file_banks=1; if [ -n "$RAM" ]; then continue; fi ;;
+        esac
+        case $GIVEN in *" $name "*) continue ;; esac
+        case $name in
+            machine) MACHINE=$value ;;
+            start-date) file_date=1 ;;
+            deterministic) case $value in off|false|no|0) ;; *) file_date=1 ;; esac ;;    # has its own date
+        esac
+        set -- "$@" "--$name=$value"
+    done < "$CONFIG"
+fi
+
+# Start the Mac's clock at today's date, to which the emulator adds the local time. Without a date it
+# counts from 1904 in daylight saving time (ViaCuda::ViaCuda() in viacuda.cpp), so the clock is an hour
+# ahead when that is not in effect, and decades off with glibc 2.35.
+case $GIVEN in *" start-date "*|*" deterministic "*) file_date=1 ;; esac
+if [ -z "$file_date" ]; then set -- "$@" "--start-date=$(date +%Y-%m-%d)"; fi
+
+if [ -n "$file_ram" ] && [ -n "$file_banks" ]; then
+    fail "$config_path sets both ram and rambankN_size, use either one"
+fi
+if [ -z "$RAM" ] && [ -z "$BANKS" ]; then RAM=$file_ram; fi
+
+# Divides $1 MiB among the RAM banks of the machine described by ram_rule, ram_max and ram_banks (a line
+# of ram-banks.txt). Sets LAYOUT to the sizes from bank 1 on, or fails if it is not possible. Two equal
+# banks are preferred. Otherwise each bank gets the largest size that still fits.
+divide_ram() {
+    LAYOUT=
+    [ "$1" -le "$ram_max" ] || return 1
+    # shellcheck disable=SC2086
+    set -- "$1" $ram_banks
+    if [ $(($1 % 2)) -eq 0 ]; then
+        case ",$2," in *",$(($1 / 2)),"*)
+            case ",${3:-}," in *",$(($1 / 2)),"*) LAYOUT="$(($1 / 2)) $(($1 / 2))"; return 0 ;; esac ;;
+        esac
+    fi
+    [ "$ram_rule" = any ] || return 1
+    rest=$1
+    shift
+    for sizes in "$@"; do
+        found=
+        while [ -n "$sizes" ]; do
+            size=${sizes%%,*}
+            case $sizes in *,*) sizes=${sizes#*,} ;; *) sizes= ;; esac
+            if [ "$size" -le "$rest" ]; then found=1; break; fi
+        done
+        [ -n "$found" ] || return 1
+        rest=$((rest - size))
+        LAYOUT="$LAYOUT $size"
+    done
+    [ "$rest" -eq 0 ]
+}
+
+if [ -n "$RAM" ]; then
+    case $RAM in
+        0*|*[!0-9]*|?????*) fail "ram must be a number of MiB, not $RAM" ;;
+    esac
+    ram_rule=
+    if [ -n "$MACHINE" ]; then
+        while read -r id ram_rule ram_max ram_banks; do
+            if [ "$id" = "$MACHINE" ]; then break; fi
+            ram_rule=
+        done < "$HERE/usr/share/dingusppc-appimage/ram-banks.txt"
+    fi
+    if [ -n "$ram_rule" ]; then
+        if ! divide_ram "$RAM"; then
+            # Suggest the next smaller size, or the smallest one.
+            size=$RAM near=
+            [ "$size" -le "$ram_max" ] || size=$((ram_max + 1))
+            wanted=$size
+            while [ "$wanted" -gt 1 ]; do
+                wanted=$((wanted - 1))
+                if divide_ram "$wanted"; then near=$wanted; break; fi
+            done
+            wanted=$RAM
+            while [ -z "$near" ] && [ "$wanted" -lt "$ram_max" ]; do
+                wanted=$((wanted + 1))
+                if divide_ram "$wanted"; then near=$wanted; fi
+            done
+            fail "$MACHINE cannot have $RAM MiB of ram, the nearest size is $near"
+        fi
+    else
+        # The machine is only known to the emulator, from the ROM. Two banks of these sizes suit most.
+        case $RAM in
+            4|8|16|32|64|128|256|512|1024) LAYOUT="$((RAM / 2)) $((RAM / 2))" ;;
+            12|24|48|96|192|384|768) LAYOUT="$((RAM / 3 * 2)) $((RAM / 3))" ;;
+            *) fail "ram = $RAM needs to know the machine: set machine, too, or use 4, 8, 16, ... 1024 or 12, 24, 48, ... 768" ;;
+        esac
+    fi
+    bank=0
+    for size in $LAYOUT; do
+        bank=$((bank + 1))
+        set -- "$@" "--rambank${bank}_size=$size"
+    done
 fi
 
 exec "$HERE/usr/bin/dingusppc" "$@"

@@ -72,8 +72,16 @@ echo ">> Installing into AppDir"
 install -Dm755 -t "$APPDIR/usr/bin" "$BUILD/bin/dingusppc"
 install -Dm644 -t "$APPDIR/usr/share/doc/dingusppc" \
     "$SRC/README.md" "$SRC/LICENSE" "$SRC/CREDITS.md" "$SRC/zdocs/users/manual.md"
-DATA="$APPDIR/usr/share/dingusppc"
+DATA="$APPDIR/usr/share/dingusppc-appimage"
 mkdir -p "$DATA"
+# The configuration file AppRun creates for the user, with the defaults of this very version.
+"$RECIPE/scripts/make-config.py" "$BUILD/bin/dingusppc" "$RECIPE/appimage/dingusppc.conf.in" \
+    "$DATA/ram-banks.txt" > "$DATA/dingusppc.conf"
+"$RECIPE/scripts/make-config.py" --rambanks "$BUILD/bin/dingusppc" > /work/RAMBANKS.md
+if ! cmp -s /work/RAMBANKS.md "$RECIPE/RAMBANKS.md"; then
+    cp /work/RAMBANKS.md "$OUT/RAMBANKS.md"
+    echo "WARNING: RAMBANKS.md does not match this DingusPPC version. Copy the new one from out/." >&2
+fi
 
 # Build information, printed by the AppImage's --build-info. Everything in it is fixed for a given
 # set of inputs, so it does not affect reproducibility. (The recipe's remote URL is left out: it

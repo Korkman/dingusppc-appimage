@@ -1,0 +1,67 @@
+# Settings of the DingusPPC AppImage.
+#
+# One "name = value" per line, for any option of the emulator that has a long name (--name).
+# - Lines starting with # are comments. Most settings below are commented out, so the emulator's
+#   own default applies: remove the # and change the value to use one.
+# - An empty value means the default. Values may contain spaces and need no quotes.
+# - An option on the command line takes precedence over the same one here.
+# - Relative paths start at the folder this file is in. ~ and $HOME are not expanded.
+# - Machine settings, their defaults and their valid values differ between machines, so these are
+#   listed per machine. Settings that the machine does not have are ignored.
+#
+# The emulator keeps the Mac's saved settings (nvram.bin, pram.bin) and dingusppc.log in this
+# folder, too, so give each Mac a folder of its own.
+#
+# The AppImage uses dingusppc.conf beside it, or the file named by --config FILE or the environment
+# variable DPPC_CONFIG. It creates the file when it is missing and never changes it afterwards.
+# --create-config FILE writes a fresh one.
+
+### Basics ###
+
+# The Mac's ROM file.
+bootrom = bootrom.bin
+
+# The machine to emulate. By default it is recognized from the ROM. One of:
+@MACHINES@
+#machine =
+
+@DISKS@
+
+@DISPLAY@
+
+@MEMORY@
+
+### Emulator ###
+
+# Keyboard layout: Eng_USA, Eng_GBR, Fra_FRA, Deu_DEU, Ita_ITA, Spa_ESP or Jpn_JPN.
+#keyboard = Eng_USA
+
+# Run the Mac's timers by the host's clock instead of by executed instructions. This keeps double
+# clicks, key repeat and timeouts at their normal pace. Ctrl+Alt+R switches it while running, too.
+# The emulator's own default is off.
+realtime = on
+
+# Grab the mouse when the Mac shows its cursor. Ctrl+G grabs and releases it by hand.
+#auto-grab-mouse = off
+
+# Swap the Command and Option keys (Alt becomes Command).
+#swap-command-option = off
+
+# Start the Mac's clock at this date (YYYY-MM-DD) instead of today, for software that has expired. The
+# time is always the host's local time.
+#start-date =
+
+# Set an Open Firmware variable at every start. This line can be repeated.
+#setenv = auto-boot?=true
+
+# Logging, to dingusppc.log in this folder. Higher verbosity logs more.
+#log-verbosity = 0
+#log-to-stderr = off
+#log-no-uptime = off
+
+# For debugging: behave the same way in every run. Changes to disks and saved settings are discarded.
+# The strict mode needs realtime = off.
+#deterministic = off
+#deterministic-mode = strict
+
+@OTHER@

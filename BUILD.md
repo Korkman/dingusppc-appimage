@@ -101,7 +101,7 @@ Build inputs (see BUILD.md, Reproducing a release):
   BASE_IMAGE=docker.io/library/ubuntu:22.04@sha256:...
   ...
 ```
-(This is shortened. The file is also in the AppImage, at `usr/share/dingusppc/build-info.txt`.)
+(This is shortened. The file is also in the AppImage, at `usr/share/dingusppc-appimage/build-info.txt`.)
 Each release also has its inputs as `build-inputs.env`. To rebuild a release, check out the
 recipe commit, then build the same tag with the release's inputs and update information:
 ```sh
@@ -154,10 +154,12 @@ It then shows a button on the Actions tab to turn the workflow back on.
 | `containers/<distro>/Containerfile` | One build environment per directory, chosen with `-d <distro>` |
 | `scripts/build-appimage.sh` | Container side: fetch with submodules, configure, build, install to an AppDir, run linuxdeploy |
 | `scripts/git-cache.sh` | Checks out a ref (or the newest matching tag) through the bare mirror in `cache/git/` |
+| `scripts/make-config.py` | Container side: makes the default `dingusppc.conf` from `appimage/dingusppc.conf.in` and the built emulator's own list of machines, properties and defaults |
 | `scripts/resolve-inputs.sh` | Prints the current concrete value of every build input, for `./build.sh -i` |
 | `.github/workflows/upstream-release.yml` | Hourly check for upstream releases; builds and releases the AppImage |
-| `appimage/AppRun` | AppImage entry point: answers `--build-info`, changes to the AppImage's folder if started without arguments where there is no `bootrom.bin`, then starts the emulator |
-| `appimage/` | Desktop file and AppStream metadata. The icon is upstream's `icon.png` |
+| `RAMBANKS.md` | User documentation of memory sizes and RAM banks, made by `scripts/make-config.py` |
+| `appimage/AppRun` | AppImage entry point: answers `--build-info`, finds the configuration file (`--config`, `$DPPC_CONFIG`, a portable folder, or `dingusppc.conf` beside the AppImage), creates it if it is missing, changes to its folder, reads it and turns its lines into options, then starts the emulator |
+| `appimage/` | Desktop file, AppStream metadata and the hand-written part of `dingusppc.conf`. The icon is upstream's `icon.png` |
 
 ## Build environments
 
@@ -176,6 +178,7 @@ To add another environment, create `containers/<name>/Containerfile`. It must pr
   `git` and `ccache`
 - build arguments that pin its inputs, if its builds are to be reproducible (see Reproducible
   builds). `scripts/resolve-inputs.sh` resolves the ubuntu-22.04 ones.
+- Python 3.9 or newer, for `scripts/make-config.py`
 - a world-writable `/work`, because the build runs as your user (`--userns=keep-id`)
 
 Build on the oldest distribution you want to support: the AppImage runs only on systems with
@@ -190,6 +193,24 @@ the same glibc version as the build environment, or a newer one.
 - The files are installed by the build script, because upstream's install target copies the program
   into its own source tree.
 
+## The configuration file
+
+Upstream has no configuration file: [appimage/AppRun](appimage/AppRun) reads `dingusppc.conf` and passes
+each line on as `--name=value`. It knows no option names, so new upstream options work without a change. The exception is `ram`, which it
+translates to `rambankN_size` with a table of each machine's banks, `ram-banks.txt`. That is made at build
+time, too, except for two facts in [scripts/make-config.py](scripts/make-config.py) that the emulator does not
+print: which machines need equal banks, and the G3's limit of 1 GB.
+The emulator refuses most options given twice, so AppRun leaves out those that are on the command line.
+
+The machine settings in the default file are made at build time by
+[scripts/make-config.py](scripts/make-config.py), which runs the built emulator once per machine. The
+emulator options at its top are written by hand in
+[appimage/dingusppc.conf.in](appimage/dingusppc.conf.in): check them against `--help` when upstream adds any.
+
+The script also makes [RAMBANKS.md](RAMBANKS.md). Because it is part of this repository, it must be updated by
+hand when upstream changes the RAM banks: the build then prints a warning and writes the new version to
+`out/RAMBANKS.md`, to be copied here.
+
 ## What is bundled
 
 Only SDL2. cubeb and capstone are linked into the program. SDL loads X11, Wayland and OpenGL from the
@@ -202,4 +223,11 @@ DingusPPC does not use it.
 - **OpenGL is required**: the emulator creates an OpenGL window, so it does not start with SDL's
   `dummy` video driver. To test it without a screen, use Xvfb with Mesa.
 - **Working directory**: DingusPPC keeps `nvram.bin`, `pram.bin` and `dingusppc.log` in the current
-  directory. [appimage/AppRun](appimage/AppRun) leaves that alone, except when started without arguments.
+  directory, so [appimage/AppRun](appimage/AppRun) starts it in the configuration
+  file's folder. Relative paths on the command line are therefore not relative to the user's current
+  directory, except the one given to `--config`.
+- **Clock**: without `--start-date`, upstream's clock is an hour ahead unless daylight saving time is in
+  effect, because `ViaCuda::ViaCuda()` always asks `mktime()` for the 1904 epoch with `tm_isdst = 1`. With
+  glibc 2.35, `mktime()` refuses that and the clock is decades off. AppRun passes today's date as
+  `--start-date`, which avoids this code. With it, the Mac's clock stands still while the host is
+  suspended, and does not follow a change to or from daylight saving time while running.
