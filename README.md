@@ -27,7 +27,7 @@ up in a configuration file or on the command line.
 
    `uname -m` prints which one you need. The rest of this page uses the x86_64 name.
 
-   Every new upstream release gets an AppImage here within about an hour, with the same version
+   Every new upstream release gets an AppImage here within about a day, with the same version
    name; older ones are on the [releases page](https://github.com/Korkman/dingusppc-appimage/releases).
 2. Make it executable, either in your file manager (Properties → Permissions) or in a terminal:
    ```

@@ -165,7 +165,7 @@ To run it by hand, use **Run workflow** on the Actions tab. **tag** builds a giv
 release instead of the newest, and **replace** rebuilds a release that already exists here,
 for example after a fix to the build. Building an older release this way leaves the newest one as
 the latest release here. Only the newest upstream release is checked, so if
-upstream publishes two releases within the hour, the older one is skipped. Build it by hand if
+upstream publishes two releases between two daily checks, the older one is skipped. Build it by hand if
 it is needed.
 
 GitHub turns off scheduled workflows in a public repository after 60 days without activity in it.
