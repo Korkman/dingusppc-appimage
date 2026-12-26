@@ -145,7 +145,7 @@ downloaded. That shows what was used, but such a build cannot be repeated once t
 
 ## Automatic releases
 
-[.github/workflows/upstream-release.yml](.github/workflows/upstream-release.yml) checks every hour
+[.github/workflows/upstream-release.yml](.github/workflows/upstream-release.yml) checks every day
 whether upstream's newest release has a release here with the same tag. Prereleases count, because
 upstream marks every release as one; drafts do not. If not, it builds the AppImages for x86_64 and aarch64
 in parallel, each on a runner of that architecture: it pins the build inputs with `scripts/resolve-inputs.sh` and runs
@@ -181,7 +181,7 @@ It then shows a button on the Actions tab to turn the workflow back on.
 | `scripts/git-cache.sh` | Checks out a ref (or the newest matching tag) through the bare mirror in `cache/git/` |
 | `scripts/make-config.py` | Container side: makes the default `dingusppc.conf` from `appimage/dingusppc.conf.in` and the built emulator's own list of machines, properties and defaults |
 | `scripts/resolve-inputs.sh` | Prints the current concrete value of every build input, for `./build.sh -i` |
-| `.github/workflows/upstream-release.yml` | Hourly check for upstream releases; builds and releases the AppImages |
+| `.github/workflows/upstream-release.yml` | Daily check for upstream releases; builds and releases the AppImages |
 | `RAMBANKS.md` | User documentation of memory sizes and RAM banks, made by `scripts/make-config.py` |
 | `appimage/AppRun` | AppImage entry point: answers `--build-info`, finds the configuration file (`--config`, `$DPPC_CONFIG`, a portable folder, or `dingusppc.conf` beside the AppImage), creates it if it is missing, changes to its folder, reads it and turns its lines into options, then starts the emulator |
 | `appimage/` | Desktop file, AppStream metadata and the hand-written part of `dingusppc.conf`. The icon is upstream's `icon.png` |
